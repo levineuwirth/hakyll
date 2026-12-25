@@ -22,7 +22,7 @@ import           TestSuite.Util
 --------------------------------------------------------------------------------
 tests :: TestTree
 tests = testGroup "Hakyll.Core.Dependencies.Tests" $
-    fromAssertions "analyze" [case01, case02, case03]
+    fromAssertions "analyze" [case01, case02, case03, case04, case05]
 
 
 --------------------------------------------------------------------------------
@@ -69,3 +69,42 @@ case03 = S.singleton "index.md" @=? ood
   where
     (ood, _, _) =
         outOfDate ("posts/01.md" `delete` oldUniverse) S.empty oldFacts
+
+
+--------------------------------------------------------------------------------
+-- | Several items hold the same pattern, one of them twice, each with the
+-- matches it was compiled with.
+sharedFacts :: DependencyFacts
+sharedFacts = M.fromList
+    [ ("posts/01.md", [])
+    , ("posts/02.md", [])
+    , ("index.md",   [posts ["posts/01.md", "posts/02.md"], posts ["posts/01.md", "posts/02.md"]])
+    , ("archive.md", [posts ["posts/01.md"]])
+    , ("about.md",   [PatternDependency "about/*" S.empty])
+    ]
+  where
+    posts = PatternDependency "posts/*" . S.fromList
+
+
+--------------------------------------------------------------------------------
+-- | Only the item whose matches differ is out of date
+case04 :: Assertion
+case04 = S.singleton "archive.md" @=? ood
+  where
+    (ood, _, _) = outOfDate (M.keys sharedFacts) S.empty sharedFacts
+
+
+--------------------------------------------------------------------------------
+-- | posts/01.md was removed: every holder is out of date, and holds the new
+-- matches
+case05 :: Assertion
+case05 = do
+    S.fromList ["index.md", "archive.md"] @=? ood
+    [["posts/02.md"], ["posts/02.md"], ["posts/02.md"], []] @=?
+        [ S.toList ids
+        | item <- ["index.md", "archive.md", "about.md"]
+        , PatternDependency _ ids <- M.findWithDefault [] item facts
+        ]
+  where
+    (ood, facts, _) =
+        outOfDate ("posts/01.md" `delete` M.keys sharedFacts) S.empty sharedFacts

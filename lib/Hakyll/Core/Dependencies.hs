@@ -13,8 +13,9 @@ import           Control.Monad.Reader           (ask)
 import           Control.Monad.RWS              (RWS, runRWS)
 import qualified Control.Monad.State            as State
 import           Control.Monad.Writer           (tell)
-import           Data.Binary                    (Binary (..), getWord8,
+import           Data.Binary                    (Binary (..), encode, getWord8,
                                                  putWord8)
+import qualified Data.ByteString.Lazy           as BL
 import           Data.List                      (find)
 import           Data.Map                       (Map)
 import qualified Data.Map                       as M
@@ -126,17 +127,24 @@ checkNew = do
 --------------------------------------------------------------------------------
 checkChangedPatterns :: DependencyM ()
 checkChangedPatterns = do
-    facts <- M.toList . dependencyFacts <$> State.get
+    facts    <- M.toList . dependencyFacts <$> State.get
+    universe <- ask
+    -- Many items can depend on the same pattern, and one item on it many
+    -- times: match each distinct pattern against the universe only once.
+    let matched :: Map BL.ByteString (Set Identifier)
+        matched = M.fromList
+            [ (encode p, S.fromList $ filterMatches p universe)
+            | (_, deps) <- facts, PatternDependency p _ <- deps
+            ]
     forM_ facts $ \(id', deps) -> do
-        deps' <- foldM (go id') [] deps
+        deps' <- foldM (go matched id') [] deps
         State.modify $ \s -> s
             {dependencyFacts = M.insert id' deps' $ dependencyFacts s}
   where
-    go _   ds (IdentifierDependency i) = return $ IdentifierDependency i : ds
-    go _   ds AlwaysOutOfDate          = return $ AlwaysOutOfDate : ds
-    go id' ds (PatternDependency p ls) = do
-        universe <- ask
-        let ls' = S.fromList $ filterMatches p universe
+    go _ _   ds (IdentifierDependency i) = return $ IdentifierDependency i : ds
+    go _ _   ds AlwaysOutOfDate          = return $ AlwaysOutOfDate : ds
+    go matched id' ds (PatternDependency p ls) = do
+        let ls' = matched M.! encode p
         if ls == ls'
             then return $ PatternDependency p ls : ds
             else do
